@@ -2,7 +2,8 @@ const $=id=>document.getElementById(id),blank=()=>({title:'Untitled process',vie
 const examples=[
 'Manager: Submit hiring request. HR: Prepare contract. IT: Set up accounts. HR: Run orientation.',
 'Requester: Submit request. Finance: Approve budget? Procurement: Place order. Requester: Revise request.',
-'Customer: Report issue. Support: Reproduce issue. Specialist: Investigate. Support: Confirm resolution.'
+'Customer: Report issue. Support: Reproduce issue. Specialist: Investigate. Support: Confirm resolution.',
+'Start with engineering design then engineering review then business review then quality assurance review. Go back to engineering at each review if an issue is identified. The final step is drawing published.'
 ]
 function sample(n){
  let a=interpret(blank(),examples[n-1]);a.title=$('sample').options[n].text
@@ -31,7 +32,7 @@ function draw(){
  try{localStorage.flowdesk=JSON.stringify(d)}catch{$('status').textContent='Save JSON to keep edits'}
  const lanes=[...new Set(d.steps.map(t=>t.role))],swim=d.view==='lanes'
  const count=d.steps.reduce((n,s)=>n+s.next.length,0)
- $('stats').textContent=lanes.length+' roles  ·  '+d.steps.length+' steps  ·  '+count+' links'
+ $('stats').textContent=[ [lanes.length,'role'],[d.steps.length,'step'],[count,'link'] ].map(([n,label])=>n+' '+label+(n===1?'':'s')).join('  ·  ')
  if(!d.steps.length){$('board').innerHTML='<div id="blank"><h2>Describe your process</h2><p>Start with who does what. Flowdesk will draw the handoffs in order.</p></div>';return}
  const cols=swim?lanes:[d.title],cw=238,width=cols.length*cw+100
  const positions=[],incoming=new Set(d.steps.flatMap(t=>t.next.map(e=>e.to)))
@@ -49,11 +50,18 @@ function draw(){
  })
  d.steps.forEach((t,i)=>{
   const p=positions[i],{x,y,h}=p
-  if(!incoming.has(i+1))svg+=text(x,y-10,'●  START',10,'#00735c',700)
+  if(i===0||!incoming.has(i+1))svg+=text(x,y-10,'●  START',10,'#00735c',700)
   if(!t.next.length)svg+=text(x,y+h+22,'■  END',10,'#586677',700)
   t.next.forEach(({to,label},k)=>{
    const q=positions[to-1],sy=y+h,mid=sy+24+k*7
-   const side=to<=i+1?25:width-25
+   if(to<=i+1){
+    const row=sy+39
+    const left=q.x-98,cy=q.y+q.h/2
+    svg+='<path d="M'+x+' '+sy+' V'+row+' H24 V'+cy+' H'+left+'" stroke="#af5235" stroke-width="1.7" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>'
+    if(label)svg+=text(x-52,row-6,label,12,'#923d27',600)
+    return
+   }
+   const side=width-25
    const route=to===i+2?'M'+x+' '+sy+' V'+mid+' H'+q.x+' V'+(q.y-2):'M'+x+' '+sy+' V'+mid+' H'+side+' V'+(q.y-22)+' H'+q.x+' V'+(q.y-2)
    svg+='<path d="'+route+'" stroke="#617181" stroke-width="1.7" stroke-linejoin="round" fill="none" marker-end="url(#arrow)"/>'
    if(label)svg+=text((x+(to===i+2?q.x:side))/2+(to===i+2&&x===q.x?38:0),mid-6,label,12,'#38455a',600)
@@ -115,6 +123,7 @@ $('chat').onsubmit=async e=>{
    }else next=interpret(structuredClone(d),s)
    commit(next);msg($('stats').textContent+'. '+(d.steps.some(x=>x.action==='Define activity')?'I left placeholder tasks where only roles were given.':'Click any step to adjust its owner, wording or connectors.'))
   }
+  if(d.steps.some(t=>t.role==='Unassigned'))msg('One or more owners were missing. Click an unassigned step to choose its role.')
   $('prompt').value=''
  }catch(err){msg(err.message)}
  finally{$('apply').disabled=false;$('mic').disabled=false;draft.readOnly=false;preview()}

@@ -88,6 +88,72 @@ function drop(d,n){
  d.steps.splice(n-1,1)
  for(const s of d.steps)s.next=s.next.flatMap(e=>e.to!==n?[e]:out.filter(t=>t.to!==n).map(t=>edge(t.to,e.label||t.label))).map(e=>edge(e.to>n?e.to-1:e.to,e.label))
 }
+// Spoken lists often omit every delimiter. Only split when the entire
+// phrase is made up of role + stage pairs, preserving ordinary sentences.
+const stages=new Set('design review approval intake submission inspection verification validation testing analysis signoff planning assessment processing release dispatch delivery payment publication audit clearance production'.split(' '))
+function stageList(text){
+ if(text.includes(':'))return null
+ const result=[],owner=[]
+ for(const token of clean(text).split(/\s+/)){
+  if(!owner.length&&/^(?:and|the)$/i.test(token))continue
+  if(!stages.has(token.toLowerCase())||!owner.length){owner.push(token);continue}
+  if(owner.at(-1).toLowerCase()==='to')owner.pop()
+  if(!owner.length||owner.length>4||owner.some(w=>/^(?:if|for|it|from|to|and|then|they|with|we|you|i|is|after|before|of)$/i.test(w)||forms.has(w.toLowerCase())&&!stages.has(w.toLowerCase())))return null
+  result.push({role:owner.map(cap).join(' '),action:cap(token),next:[]})
+  owner.length=0
+ }
+ return owner.length?null:result
+}
+function narrative(text){
+ let s=text.trim(),back=null,ending=null
+ const count=s.match(/\b(\d+|two|three|four|five|six|seven|eight|nine|ten)\s+steps?$/i)
+ if(count)s=s.slice(0,count.index).replace(/[,\s]+$/,'')
+ const start=s.match(/\bstarts? (?:off )?with\s+/i)
+ if(start&&(!start.index||/\b(?:process|workflow|diagram|flow|it|we)\b/i.test(s.slice(0,start.index))))s=s.slice(start.index+start[0].length)
+ const final=s.match(/\b(?:the )?(?:final|last) step (?:should be|is|will be)\s+(.+)$/i)
+ if(final){
+  const last=final[1].split(/\bstart(?:s)? with\b/i)[0].trim()
+  const passive=last.match(/^(?:the )?(.+?) (?:is )?(published|released|approved|delivered|archived|closed|signed|sent)(?: by (.+))?$/i)
+  if(passive){
+   const verb={published:'Publish',released:'Release',approved:'Approve',delivered:'Deliver',archived:'Archive',closed:'Close',signed:'Sign',sent:'Send'}[passive[2].toLowerCase()]
+   ending={role:cap(passive[3]||'Unassigned'),action:verb+' '+passive[1],next:[]}
+  }else ending=step(last,'Unassigned')
+  s=s.slice(0,final.index)
+ }
+ const parts=[]
+ for(let part of phrases(s)){
+  const original=part
+  part=clean(part.replace(/^(?:it |this )?(?:progresses|moves|goes|proceeds) (?:on )?to (?:the )?/i,''))
+  const loop=part.match(/(?:go(?:es)? back|return(?:s)?|sent back|send (?:it )?back) to (?:the )?(.+?)(?=\s+(?:for|at|if|when|on|whenever|in case)\b|$)/i)
+  if(loop&&/\b(?:each|any|every) (?:step|review|stage)\b/i.test(part)&&/\b(?:issues?|problems?|rejected|errors?|fails?)\b/i.test(part)){
+   back=clean(loop[1]);continue
+  }
+  const list=stageList(part)
+  if(list&&(list.length>1||count||start||back||final||/\breview$/i.test(part)))parts.push(...list)
+  else if(part)parts.push(original.trim())
+ }
+ if(ending)parts.push(ending)
+ if(count){
+  const expected=Number(count[1])||'zero one two three four five six seven eight nine ten'.split(' ').indexOf(count[1].toLowerCase())
+  check(parts.length===expected,'I found '+parts.length+' of '+expected+' steps. Please put a pause or “then” between the activities.')
+ }
+ return {parts,back}
+}
+function linkReviews(d,role,first){
+ const target=d.steps.findIndex((t,i)=>i>=first&&norm(t.role)===norm(role))
+ check(target>=0,'Which step should receive the rework? I could not find '+role+'.')
+ let links=0
+ d.steps.forEach((t,i)=>{
+  if(i<=target||!/\b(review|verify|inspect|check|approve|approval|inspection|validation|audit)\b/i.test(t.action))return
+  if(t.next.length===1&&!t.next[0].label){
+   t.next[0].label='Pass'
+   t.next.push(edge(target+1,'Issue'))
+   links++
+  }
+ })
+ check(links,'Please specify which review should return to '+role+'.')
+}
+
 function interpret(d,input){
  let s=spoken(input)
  check(s,'Tell me who does the first action.')
@@ -141,11 +207,12 @@ function interpret(d,input){
   if(fresh)d.steps=[]
   const add=/^(?:add|append|then|next|insert)\b/i.test(s)
   s=s.replace(/^(?:new process|start over|replace process|add(?: a step)?|append|insert)[: ]+/i,'')
-  const clauses=phrases(s)
-  check(!d.steps.length||add||fresh||clauses.length>1||s.includes(':')||step(s).role!=='Process','Try “Add Warehouse: Pack order” or click a step to edit it. Choose New for another process.')
+  const first=d.steps.length
+  const {parts:clauses,back}=narrative(s)
+  check(!d.steps.length||add||fresh||clauses.length>1||s.includes(':')||typeof clauses[0]==='object'||step(s).role!=='Process','Try “Add Warehouse: Pack order” or click a step to edit it. Choose New for another process.')
   for(let part of clauses){
    const previous=d.steps.at(-1)
-   const item=step(part,previous?.role)
+   const item=typeof part==="string"?step(part,previous?.role):part
    const object=previous?.action.match(/^\S+ (?:an? |the )?([\w-]+(?: [\w-]+)?)$/i)?.[1]
    if(object&&!/^(it|activity|to |from |for |a |the )/i.test(object)){
     if(/^(?:Review|Approve|Check|Verify|Reject|Pay|Submit|Send|Process|Sign|Update|Close|Validate) (?:it|this|that)\b/i.test(item.action))
@@ -157,6 +224,7 @@ function interpret(d,input){
    if(previous?.role===item.role&&previous.action==='Define activity')previous.action=item.action
    else append(d,item)
   }
+  if(back)linkReviews(d,back,first)
  }
  if(d.title==='Untitled process'&&d.steps.length)d.title=d.steps[0].action==='Define activity'?d.steps[0].role+' handoff':d.steps[0].action.slice(0,70)
  return validate(d)

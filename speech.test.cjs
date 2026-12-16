@@ -18,3 +18,19 @@ test('spoken numbers and edits',()=>{
  assert.equal(d.steps[1].role,'Legal')
  assert.equal(d.steps[0].role,'IT')
 })
+test('unpunctuated roles and spoken count',()=>{
+ const d=parse(fresh(),'engineering design engineering review quality assurance review three steps')
+ assert.deepEqual(d.steps.map(t=>[t.role,t.action]),[['Engineering','Design'],['Engineering','Review'],['Quality Assurance','Review']])
+ assert.deepEqual(d.steps.map(t=>t.next.map(e=>e.to)),[[2],[3],[]])
+})
+test('dictated drawing process with repeated ending and shared rework rule',()=>{
+ const d=parse(fresh(),'the process starts with engineering design then it progresses to engineering review then business review quality assurance review then it goes back to engineering at each step if an issue is identified then the final step should be drawing published start with engineering to design then engineering review quality assurance review')
+ assert.deepEqual(d.steps.map(t=>t.role),['Engineering','Engineering','Business','Quality Assurance','Unassigned'])
+ assert.equal(d.steps[4].action,'Publish drawing')
+ for(const i of [1,2,3])assert.deepEqual(d.steps[i].next.map(e=>e.to),[i+2,1])
+ assert.equal(d.steps[4].next.length,0)
+})
+test('stage lists work with other departments',()=>{
+ const d=parse(fresh(),'sales intake legal review finance approval three steps')
+ assert.deepEqual(d.steps.map(t=>t.role),['Sales','Legal','Finance'])
+})
