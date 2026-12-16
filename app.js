@@ -70,7 +70,7 @@ function draw(){
  for(const g of $('board').querySelectorAll('g')){g.onclick=()=>openStep(+g.dataset.i);g.onkeydown=e=>{if(['Enter',' '].includes(e.key)){e.preventDefault();g.onclick()}}}
 }
 function commit(next){
- validate(next);undo.push(d);if(undo.length>60)undo.shift();redo=[];d=next;draw()
+ validate(next);undo.push(d);if(undo.length>60)undo.shift();redo=[];d=next;draw();preview()
 }
 function openStep(i){
  editing=i;let s=d.steps[i];$('owner').value=s.role;$('action').value=s.action;$('targets').value=s.next.map(e=>e.to+(e.label?': '+e.label:'')).join(', ');$('warning').textContent='';$('edit').showModal()
@@ -81,8 +81,8 @@ $('ok').onclick=()=>{
  try{let a=structuredClone(d);a.steps[editing]={role:$('owner').value.trim(),action:$('action').value.trim(),next:$('targets').value.split(',').filter(x=>x.trim()).map(x=>{let [n,...label]=x.split(':');return edge(Number(n),label.join(':').trim())})};commit(a);$('edit').close()}
  catch(e){$('warning').textContent=e.message}
 }
-$('undo').onclick=()=>{if(undo.length){redo.push(d);d=undo.pop();draw()}}
-$('redo').onclick=()=>{if(redo.length){undo.push(d);d=redo.pop();draw()}}
+$('undo').onclick=()=>{if(undo.length){redo.push(d);d=undo.pop();draw();preview()}}
+$('redo').onclick=()=>{if(redo.length){undo.push(d);d=redo.pop();draw();preview()}}
 $('new').onclick=()=>{commit(blank());$('history').replaceChildren();msg('What happens first? Try “A customer submits a request. Support reviews it. Finance issues a refund.”');$('prompt').focus()}
 $('sample').onchange=()=>{const n=$('sample').selectedIndex;if(n){commit(sample(n));msg(examples[n-1],true);msg(n===2?'An approval can lead to ordering or revision. Click step 2 to inspect the routes.':'Click a step or describe the change below.');$('sample').selectedIndex=0}}
 $('title').onchange=()=>commit({...d,title:$('title').value.trim()||'Untitled process'})
@@ -101,8 +101,8 @@ if(location.protocol==='file:')$('desktop').hidden=true
 else fetch('/ready').then(r=>r.json()).then(v=>{$('mode').options[1].disabled=!v.ai}).catch(()=>{})
 $('prompt').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();if(!$('apply').disabled)$('chat').requestSubmit()}}
 $('chat').onsubmit=async e=>{
- e.preventDefault();const s=$('prompt').value.trim();if(!s)return
- msg(s,true);$('apply').disabled=true
+ e.preventDefault();if(recognizer)return;const s=$('prompt').value.trim();if(!s)return
+ msg(s,true);$('apply').disabled=true;$('mic').disabled=true;draft.readOnly=true
  try{
   if(/^(undo|redo)$/i.test(s))$(s.toLowerCase()).click()
   else{
@@ -117,18 +117,65 @@ $('chat').onsubmit=async e=>{
   }
   $('prompt').value=''
  }catch(err){msg(err.message)}
- finally{$('apply').disabled=false}
+ finally{$('apply').disabled=false;$('mic').disabled=false;draft.readOnly=false;preview()}
 }
+let consent=false, previewTimer
+const draft=$('prompt'), feedback=$('draft')
+function preview(){
+ clearTimeout(previewTimer)
+ const s=draft.value.trim()
+ feedback.hidden=!s
+ if(!s)return
+ if($('mode').value==='ai'){
+  feedback.textContent='Ready for AI interpretation on Apply. No partial text is sent to OpenAI.'
+  return
+ }
+ try{
+  if(/^(undo|redo)$/i.test(s)){feedback.textContent=cap(s);return}
+  const next=interpret(structuredClone(d),s)
+  const rows=next.steps.flatMap((step,i)=>{
+   if(JSON.stringify(step)===JSON.stringify(d.steps[i]))return []
+   const links=step.next.map(x=>(x.label?x.label+' ':'')+x.to).join(', ')
+   return [(i+1)+'. '+step.role+' · '+step.action+(links?' → '+links:'')]
+  })
+  feedback.textContent='Draft · '+next.steps.length+' steps'+(rows.length?'\n'+rows.join('\n'):' · '+(next.view==='lanes'?'Swimlanes':'Flowchart'))
+  feedback.scrollTop=feedback.scrollHeight
+ }catch(err){feedback.textContent=recognizer?'Listening for the next action…':err.message}
+}
+draft.oninput=()=>{clearTimeout(previewTimer);previewTimer=setTimeout(preview,110)}
+$('mode').addEventListener('change',preview)
 $('mic').onclick=()=>{
- if(recognizer){recognizer.stop();return}
+ if(recognizer){
+  $('mic').textContent='Finishing…'
+  recognizer.stop()
+  return
+ }
  const Speech=window.SpeechRecognition||window.webkitSpeechRecognition
- if(!Speech)return msg('Speech recognition is unavailable. Try Chrome or Edge, or use keyboard dictation.')
- if(!confirm('Your browser may send audio to its speech service. Use only approved content. Start dictation?'))return
- const r=new Speech();r.lang='en-US';r.continuous=true
- r.onresult=e=>{for(let i=e.resultIndex;i<e.results.length;i++)if(e.results[i].isFinal)$('prompt').value+=($('prompt').value?' ':'')+e.results[i][0].transcript}
- r.onerror=e=>msg('Voice input stopped ('+e.error+'). Check microphone permissions or use system dictation.')
- r.onend=()=>{recognizer=null;$('mic').textContent='◉ Dictate'}
- try{r.start();recognizer=r;$('mic').textContent='■ Stop'}catch{msg('Could not start your microphone.')}
+ if(!Speech)return msg('Speech recognition is unavailable. Try Chrome or Edge, or use system dictation.')
+ if(!consent&&!confirm('Your browser may send audio to its speech service. Use only approved content. Enable dictation for this session?'))return
+ consent=true
+ const r=new Speech(),base=draft.value.trim()
+ r.lang='en-US';r.continuous=true;r.interimResults=true
+ let failed=false
+ r.onresult=e=>{
+  // Rebuild the session from the current hypotheses. Interim words can be revised.
+  const parts=[base]
+  for(let i=0;i<e.results.length;i++)parts.push(e.results[i][0].transcript.trim())
+  draft.value=parts.filter(Boolean).join(' ').slice(0,draft.maxLength)
+  draft.scrollTop=draft.scrollHeight
+  draft.oninput()
+ }
+ function finish(){
+  if(recognizer!==r)return
+  recognizer=null;draft.readOnly=false;$('apply').disabled=false
+  $('mic').textContent='◉ Dictate';preview()
+  if(!failed&&draft.value.trim()===base)msg('No new speech detected. Check your microphone or try system dictation.')
+ }
+ r.onerror=e=>{failed=true;msg('Voice input stopped ('+e.error+'). Review any captured words before applying.');finish()}
+ r.onend=finish
+ recognizer=r;draft.readOnly=true;$('apply').disabled=true
+ $('mic').textContent='■ Stop'
+ try{r.start()}catch{failed=true;finish();msg('Could not start your microphone.')}
 }
 $('read').onclick=()=>{
  if(!window.speechSynthesis)return msg('Speech playback is unavailable in this browser.')
@@ -138,6 +185,6 @@ $('read').onclick=()=>{
  $('read').textContent='■ Stop reading';speechSynthesis.speak(u)
 }
 for(const s of ['Insert Security: Check access after 2','Move step 3 to Operations','At step 2, if approved go to 3, otherwise go to 1','Show a flowchart']){
- const b=document.createElement('button');b.textContent=s;b.onclick=()=>{$('prompt').value=s;$('prompt').focus()};$('examples').append(b)
+ const b=document.createElement('button');b.textContent=s;b.onclick=()=>{if(draft.readOnly)return;$('prompt').value=s;preview();$('prompt').focus()};$('examples').append(b)
 }
 draw();msg('Start with New for your own process, or edit this diagram. The local demo understands role descriptions and short commands.');msg('Try one of these edits ↓')

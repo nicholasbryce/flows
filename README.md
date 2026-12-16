@@ -26,3 +26,9 @@ macOS or Linux
 Choose OpenAI in the editor. Each AI edit sends your current diagram and new instruction to OpenAI and can incur API charges. The default model is gpt-4.1-mini. Set OPENAI_MODEL in the environment for another compatible model. Previous chat messages are not transmitted. Review edits and use Undo if needed. Close the terminal to stop the server.
 
 If your computer already has OPENAI_API_KEY set, the included launchers use it automatically. Without a key the launchers run local rules only. Browser storage is per address. Save JSON before switching between local file, local server, or preview. This is a personal prototype without enterprise access controls.
+
+## Dictate a rough description
+
+Choose New for a fresh diagram, select Dictate, speak, and press Stop. The editable transcript shows provisional words as the browser recognizes them. Local rules preview the proposed steps separately. Apply commits the changes. Try “So Finance looks over the invoice and then they pay it” followed by “Move step two to Accounting”.
+
+Local rules handle common English phrases and simple references. Use OpenAI mode for less structured stories, corrections and branching. AI interpretation happens only on Apply. The speech service is still provided by your browser. Dictation speed and accuracy vary by device and connection.

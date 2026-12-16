@@ -1,0 +1,20 @@
+const test=require('node:test'),assert=require('node:assert/strict')
+const parse=Function(require('node:fs').readFileSync(__dirname+'/engine.js','utf8')+'; return interpret')()
+const fresh=()=>({title:'Untitled process',view:'lanes',steps:[]})
+test('conversational role, action and reference',()=>{
+ const d=parse(fresh(),'So like Finance kind of looks over the invoice and then they pay it')
+ assert.deepEqual(d.steps.map(s=>[s.role,s.action]),[['Finance','Review the invoice'],['Finance','Pay the invoice']])
+})
+test('handoffs without invented tasks',()=>{
+ const d=parse(fresh(),'so we have engineering that does the design and then it goes to procurement and then to the vendor')
+ assert.deepEqual(d.steps.map(s=>s.role),['Engineering','Procurement','Vendor'])
+ assert.equal(d.steps[1].action,'Define activity')
+})
+test('spoken numbers and edits',()=>{
+ const d=parse(fresh(),'IT: Set up access. HR: Book orientation.')
+ parse(d,'Okay, can you move step two to Training')
+ assert.equal(d.steps[1].role,'Training')
+ parse(d,'Insert Legal: Check rights before two')
+ assert.equal(d.steps[1].role,'Legal')
+ assert.equal(d.steps[0].role,'IT')
+})

@@ -12,12 +12,63 @@ function validate(d){
  return d
 }
 const edge=(to,label='')=>({to,label})
+// Normalize conversational English separately from the verbatim transcript.
+function spoken(text){
+ const nums='zero one two three four five six seven eight nine ten eleven twelve'.split(' ')
+ return text.trim()
+  .replace(/\b(?:um+|uh+|erm+|you know|kind of|sort of|basically|pretty much)\b[, ]*/gi,' ')
+  .replace(/\b(?:and\s+)?(?:no[,]? )?(?:actually[,]? |sorry[,]? )?i mean\s+/gi,' ')
+  .replace(/^(?:(?:okay|ok|so|well|right|like|oh|actually|please|let's|can you|could you|i want you to|i want to|i'd like to|we need to|i think|let me explain|here's how it works|what happens is|what i want is)[,.\s]+)+/i,'')
+  .replace(/\b(?:just|like)\s+(?=then|the |a |an |we |they |(?:\w+ ){1,2}\w+s\b)/gi,'')
+  .replace(/\b(step|after|before|connect|disconnect|from|to|number)\s+(?:number )?(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b/gi,(_,a,n)=>a+' '+nums.indexOf(n.toLowerCase()))
+  .replace(/^(?:make|draw|create|build|give me|show me|show|switch to)\s+(?:me )?(?:a |an )?(?:process flow diagram|process diagram|process flow|diagram|flow diagram)(?: where| for| that shows| showing)?[,. ]+/i,'')
+  .replace(/\b(?:and )?(?:after that|from there|next up|following that|once that's done|finally)[, ]+/gi,' then ')
+  .replace(/\b(?:and )?then[,]?\s+(?:and )?then\b/gi,'then')
+  .replace(/\b(?:and )?then[, ]+(?:we have |we get |there's )/gi,'then ')
+  .replace(/^(?:first[, ]+)?(?:we have |we start (?:off )?with |it starts (?:off )?with )/i,'')
+  .replace(/\b(?:goes ahead and|is going to|will need to|would have to|is responsible for|needs to|has to|is gonna|is supposed to|will|would|basically|just)\s+(?=[a-z])/gi,'')
+  .replace(/[ \t]+/g,' ').trim()
+}
+const verbs='accept acknowledge add allocate analyze answer approve archive assign audit authorize book build call cancel check choose close collect complete confirm contact create decide deliver design dispatch document draft email enter escalate evaluate file flag forward gather generate hand inspect install issue log make notify open order pack pay pick plan prepare print process provide purchase raise receive record refund reject release reply report request resolve return review revise route schedule select send share ship sign start submit test transfer update validate verify work write'.split(' ')
+const forms=new Map()
+for(const v of verbs){
+ for(const form of [v,v.endsWith('y')&&!v.endsWith('ay')?v.slice(0,-1)+'ies':v+(/(ch|ss)$/.test(v)?'es':'s'),v.replace(/e$/,'')+'ing',v.replace(/e$/,'')+'ed'])forms.set(form,v)
+}
+for(const [k,v] of Object.entries({sent:'send',submitted:'submit',submitting:'submit',paid:'pay',made:'make',wrote:'write',logged:'log',logging:'log',ran:'run',runs:'run',gets:'get',takes:'take',does:'do'}))forms.set(k,v)
 function step(s,previous='Process'){
- s=clean(s.replace(/^(first|then|next|finally|afterwards|lastly)[, ]+/i,''))
- const parts=s.match(/^(.{1,60}?)\s*:\s*(.+)$/)||s.match(/^(.+?)\s+((?:is|are|has|must|will|can|should|shall|needs?|[a-z]+(?:s|ed)|send|review|order|pay|receive|make|check|sign|process|submit|approve|verify|issue|close|open|create|validate|deliver|notify|ship|assign|schedule|prepare|design|request|start|complete|collect|forward|place|dispatch|book|inspect|update|return|record|confirm|pick|pack|release)\b.*)$/i)
- let role=parts?clean(parts[1]):previous,action=parts?parts[2]:s
- if(role!=="IT" && /^(they|he|she|it|we)$/i.test(role))role=previous
- return {role:cap(role),action:cap(action.trim()),next:[]}
+ s=clean(s.trim().replace(/^(?:(?:first|then|next|finally|afterwards|lastly|and|so|like)[, ]+)+/i,''))
+ const explicit=s.match(/^(.{1,60}?)\s*:\s*(.+)$/)
+ if(explicit)return {role:cap(clean(explicit[1])),action:cap(explicit[2].trim()),next:[]}
+ const handoff=s.match(/^(?:(?:it|that|this|the \w+) )?(?:(?:goes|moves|gets sent|gets passed|gets handed) (?:on |over )?)?to (?:the )?(.+?)(?: (?:who|where they|to) (.+))?$/i)
+ if(handoff)return {role:cap(clean(handoff[1])),action:handoff[2]?step(handoff[2]).action:'Define activity',next:[]}
+ s=s.replace(/\b(?:who|that)\s+(?=\w+s\b)/gi,'')
+    .replace(/\b(?:looks? (?:at|over)|takes? a look at|goes? through)\b/i,'review')
+    .replace(/\b(?:gives? the go ahead|signs? off on)\b/i,'approve')
+    .replace(/\b(?:does|do) the design\b/i,'design')
+    .replace(/\b(?:passes|hands) (it|this|that) (?:over )?to\b/i,'send it to')
+ let words=s.split(/\s+/)
+ let i=words.findIndex((w,j)=>forms.has(w.toLowerCase())&&
+  !(j===0&&forms.has(words[1]?.toLowerCase())))
+ if(i<0)i=words.findIndex((w,j)=>j>0&&/^(?:is|are|must|can|should|shall|has|[a-z]+(?:s|ed))$/i.test(w))
+ if(i<0)i=0
+ let actor=words.slice(0,i).join(' ').replace(/^(?:our|the) /i,'')
+ let role=!actor||actor!=='IT'&&/^(they|he|she|it|we|i|you)$/i.test(actor)?previous:actor
+ let action=words.slice(i)
+ action[0]=forms.get(action[0]?.toLowerCase())||action[0]
+ return {role:cap(role),action:cap(action.join(' ')),next:[]}
+}
+function phrases(s){
+ return s.split(/[\n;.]+|→|->|,?\s+(?:and\s+)?then[,\s]+|,\s*(?=\S+\s+\w+s\b)/i)
+ .flatMap(part=>{
+  const out=[]
+  for(const phrase of part.split(/\s+and\s+/i)){
+   const tokens=phrase.trim().split(/\s+/)
+   const action=tokens.slice(0,4).some((w,i)=>i<tokens.length-1&&forms.has(w.toLowerCase()))
+   if(out.length&&!action)out[out.length-1]+=' and '+phrase
+   else out.push(phrase)
+  }
+  return out
+ }).filter(x=>clean(x))
 }
 function append(d,item){
  const last=d.steps.at(-1)
@@ -38,7 +89,9 @@ function drop(d,n){
  for(const s of d.steps)s.next=s.next.flatMap(e=>e.to!==n?[e]:out.filter(t=>t.to!==n).map(t=>edge(t.to,e.label||t.label))).map(e=>edge(e.to>n?e.to-1:e.to,e.label))
 }
 function interpret(d,input){
- let s=input.trim().replace(/^(?:oh[, ]+|please |can you |could you |i(?:'d like| want)(?: you)?(?: to)? )+/i,'').replace(/[.!]+$/,'')
+ let s=spoken(input)
+ check(s,'Tell me who does the first action.')
+ s=s.replace(/^(?:oh[, ]+|please |can you |could you |i(?:'d like| want)(?: you)?(?: to)? )+/i,'').replace(/[.!]+$/,'')
  if(/swim\s*lane|flow\s*chart/i.test(s)){
   d.view=/swim\s*lane/i.test(s)?'lanes':'flow'
   s=s.replace(/^.*?(?:swim\s*lane(?:s| diagram)?|flow\s*chart)(?: for| with| where| showing)?[.,: ]*/i,'')
@@ -88,9 +141,22 @@ function interpret(d,input){
   if(fresh)d.steps=[]
   const add=/^(?:add|append|then|next|insert)\b/i.test(s)
   s=s.replace(/^(?:new process|start over|replace process|add(?: a step)?|append|insert)[: ]+/i,'')
-  const clauses=s.split(/[\n;.]+|→|->|,?\s+(?:and\s+)?then\s+|,\s*(?=\S+\s+\w+s\b)/i).filter(x=>x.trim())
-  check(!d.steps.length||add||fresh||clauses.length>1||s.includes(':'),'Try “Add Warehouse: Pack order” or click a step to edit it. Choose New for another process.')
-  for(let part of clauses)append(d,step(part,d.steps.at(-1)?.role))
+  const clauses=phrases(s)
+  check(!d.steps.length||add||fresh||clauses.length>1||s.includes(':')||step(s).role!=='Process','Try “Add Warehouse: Pack order” or click a step to edit it. Choose New for another process.')
+  for(let part of clauses){
+   const previous=d.steps.at(-1)
+   const item=step(part,previous?.role)
+   const object=previous?.action.match(/^\S+ (?:an? |the )?([\w-]+(?: [\w-]+)?)$/i)?.[1]
+   if(object&&!/^(it|activity|to |from |for |a |the )/i.test(object)){
+    if(/^(?:Review|Approve|Check|Verify|Reject|Pay|Submit|Send|Process|Sign|Update|Close|Validate) (?:it|this|that)\b/i.test(item.action))
+     item.action=item.action.replace(/ (?:it|this|that)\b/i,' the '+object)
+   }
+   const existing=d.steps.find(t=>norm(t.role)===norm(item.role))
+   if(existing)item.role=existing.role
+   if(item.action.length>100||item.role.length>42)throw Error('Could you break that into shorter actions? Try “Sales checks the order, then Finance sends the invoice.”')
+   if(previous?.role===item.role&&previous.action==='Define activity')previous.action=item.action
+   else append(d,item)
+  }
  }
  if(d.title==='Untitled process'&&d.steps.length)d.title=d.steps[0].action==='Define activity'?d.steps[0].role+' handoff':d.steps[0].action.slice(0,70)
  return validate(d)
