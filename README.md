@@ -1,6 +1,6 @@
 # Flowdesk
 
-Extract the ZIP and open Flowdesk.html in Chrome or Edge for local rules. No account or installation required. For microphone access the local server below may work better. Voice recognition and speech synthesis depend on the browser and may use a remote service. Use approved sample information only.
+Extract the ZIP and open index.html (or Flowdesk.html in the standalone download) in Chrome or Edge for local rules. No account or installation required. For microphone access the local server below may work better. Voice recognition and speech synthesis depend on the browser and may use a remote service. Use approved sample information only.
 
 Choose New and enter one role and action per sentence or line. For example
 
