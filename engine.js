@@ -156,6 +156,10 @@ function linkReviews(d,role,first){
 
 function interpret(d,input){
  let s=spoken(input)
+  .replace(/^(?:all right[, ]+)?(?:so )?(?:i(?:'m| am) thinking (?:that )?|let's say |the idea is (?:that )?|what i mean is |we basically have )/i,'')
+  .replace(/\b(?:it|this|that) (?:lands with|ends up with|gets routed to|gets handed off to) (?:the )?([^,;.]+?) (?:who|and they|where they) /gi,'$1 ')
+  .replace(/\b(?:takes a look at|looks over|checks out)\b/gi,'reviews')
+  .replace(/\b(?:gives it the green light|gives the go ahead)\b/gi,'approves it')
  check(s,'Tell me who does the first action.')
  s=s.replace(/^(?:oh[, ]+|please |can you |could you |i(?:'d like| want)(?: you)?(?: to)? )+/i,'').replace(/[.!]+$/,'')
  if(/swim\s*lane|flow\s*chart/i.test(s)){
@@ -217,6 +221,11 @@ function interpret(d,input){
    if(object&&!/^(it|activity|to |from |for |a |the )/i.test(object)){
     if(/^(?:Review|Approve|Check|Verify|Reject|Pay|Submit|Send|Process|Sign|Update|Close|Validate) (?:it|this|that)\b/i.test(item.action))
      item.action=item.action.replace(/ (?:it|this|that)\b/i,' the '+object)
+   }
+   if(typeof part==='string'&&!part.includes(':')){
+    const unclear=/\b(?:somebody|someone|something|whatever|somehow|not sure|i guess|stuff)\b/i
+    check(!unclear.test(item.role+' '+item.action),'Who should handle that activity, and what do they do? Try “Finance reviews the invoice” or use an AI mode.')
+    check(!(item.role==='Process'&&item.action.split(' ').length>5&&!forms.has(item.action.split(' ')[0].toLowerCase())),'I could not tell who does what. Please name the role and the action, or use an AI mode.')
    }
    const existing=d.steps.find(t=>norm(t.role)===norm(item.role))
    if(existing)item.role=existing.role

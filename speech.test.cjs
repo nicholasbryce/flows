@@ -34,3 +34,10 @@ test('stage lists work with other departments',()=>{
  const d=parse(fresh(),'sales intake legal review finance approval three steps')
  assert.deepEqual(d.steps.map(t=>t.role),['Sales','Legal','Finance'])
 })
+test('informal handoff becomes a role and an action',()=>{
+ const d=parse(fresh(),'it lands with billing and they look over the invoice')
+ assert.deepEqual(d.steps,[{role:'Billing',action:'Review the invoice',next:[]}])
+})
+test('unclear local wording requests more detail',()=>{
+ assert.throws(()=>parse(fresh(),'someone checks the invoice'),/Who should handle/)
+})
